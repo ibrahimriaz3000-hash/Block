@@ -44,7 +44,7 @@ jobs:
             echo "Project folder from repo: $d"
           else
             d=""
-            for z in $(find . -name '*.zip' -not -path './.git/*' | sort); do
+            while IFS= read -r -d '' z; do
               if unzip -l "$z" 2>/dev/null | grep -q 'settings.gradle'; then
                 rm -rf "$RUNNER_TEMP/proj"; mkdir -p "$RUNNER_TEMP/proj"
                 unzip -q -o "$z" -d "$RUNNER_TEMP/proj"
@@ -53,7 +53,7 @@ jobs:
                 echo "Project folder from zip $z: $d"
                 break
               fi
-            done
+            done < <(find . -name '*.zip' -not -path './.git/*' -print0 | sort -z)
           fi
           if [ -z "$d" ]; then
             echo "ERROR: no project found. Upload the file MIUIBlock_fixed.zip (as it is, do not extract it) to the root of this repo."
