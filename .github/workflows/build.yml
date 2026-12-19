@@ -1,0 +1,79 @@
+name: Build APK
+
+on:
+  push:
+    tags: [ '**' ]
+    branches: [ '**' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Prepare Android SDK
+        run: |
+          set +e
+          SDKM=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
+          if [ -n "$SDKM" ]; then
+            yes 2>/dev/null | "$SDKM" --licenses > /dev/null 2>&1
+            "$SDKM" "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1
+          fi
+          exit 0
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Find project folder
+        id: proj
+        run: |
+          f=$(find . -name settings.gradle | head -1)
+          if [ -z "$f" ]; then
+            echo "ERROR: settings.gradle not found in the repo. Upload ALL files of the zip (app/, build.gradle, settings.gradle, gradle.properties)."
+            exit 1
+          fi
+          d=$(dirname "$f")
+          echo "Project folder: $d"
+          echo "dir=$d" >> "$GITHUB_OUTPUT"
+
+      - name: Build debug + release APK
+        run: |
+          cd "${{ steps.proj.outputs.dir }}"
+          for i in 1 2; do
+            if gradle assembleDebug assembleRelease --no-daemon --console=plain 2>&1 | tee build.log; then
+              exit 0
+            fi
+            echo "Attempt $i failed, retrying..."; sleep 10
+          done
+          echo "=========== REAL ERROR (What went wrong) ==========="
+          grep -n -A12 "What went wrong" build.log | head -60 || true
+          exit 1
+
+      - name: Collect APKs and checksums
+        run: |
+          mkdir -p out
+          d="${{ steps.proj.outputs.dir }}"
+          cp "$d"/app/build/outputs/apk/debug/*.apk out/
+          cp "$d"/app/build/outputs/apk/release/*.apk out/
+          cd out && sha256sum *.apk > SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MIUIBlock-apk
+          path: out/*
+
+      - name: Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
